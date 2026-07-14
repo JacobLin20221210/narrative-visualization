@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fuel Economy and Engine Size: A Narrative Visualization</title>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    body {
+      margin: 0;
+      font-family: Arial, Helvetica, sans-serif;
+      background: #f7f7f7;
+      color: #202020;
+    }
+
+    .page {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 28px 18px 40px;
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-size: 30px;
+      line-height: 1.15;
+    }
+
+    .subtitle {
+      margin: 0 0 18px;
+      max-width: 820px;
+      color: #555;
+      font-size: 16px;
+      line-height: 1.45;
+    }
+
+    .card {
+      background: white;
+      border: 1px solid #ddd;
+      border-radius: 12px;
+      padding: 18px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+    }
+
+    .controls {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+
+    button {
+      border: 1px solid #999;
+      border-radius: 8px;
+      background: white;
+      padding: 9px 13px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+
+    button:hover, button.active {
+      background: #222;
+      color: white;
+      border-color: #222;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+      background: #eee;
+      color: #777;
+    }
+
+    .scene-title {
+      margin: 8px 0 3px;
+      font-size: 22px;
+    }
+
+    .scene-copy {
+      margin: 0 0 10px;
+      color: #555;
+      line-height: 1.45;
+      max-width: 880px;
+    }
+
+    #chartWrap {
+      position: relative;
+      width: 100%;
+      overflow-x: auto;
+    }
+
+    svg {
+      display: block;
+      min-width: 850px;
+      background: white;
+    }
+
+    .axis-label {
+      font-size: 13px;
+      fill: #333;
+      font-weight: bold;
+    }
+
+    .tick text {
+      fill: #555;
+      font-size: 12px;
+    }
+
+    .grid line {
+      stroke: #e6e6e6;
+    }
+
+    .point {
+      stroke: #222;
+      stroke-width: 0.8px;
+      cursor: pointer;
+    }
+
+    .annotation-box {
+      fill: white;
+      stroke: #333;
+      stroke-width: 1px;
+      rx: 8;
+      ry: 8;
+    }
+
+    .annotation-title {
+      font-size: 13px;
+      font-weight: bold;
+      fill: #111;
+    }
+
+    .annotation-body {
+      font-size: 12px;
+      fill: #333;
+    }
+
+    .annotation-line {
+      stroke: #333;
+      stroke-width: 1.5px;
+      fill: none;
+    }
+
+    .tooltip {
+      position: absolute;
+      pointer-events: none;
+      background: rgba(255,255,255,0.96);
+      border: 1px solid #888;
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 13px;
+      line-height: 1.35;
+      opacity: 0;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.15);
+    }
+
+    .note {
+      margin-top: 12px;
+      font-size: 13px;
+      color: #666;
+    }
+
+    .legend text {
+      font-size: 12px;
+      fill: #333;
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <h1>Fuel Economy Falls as Engine Size Rises</h1>
+    <p class="subtitle">
+      This interactive slideshow uses D3 to tell a short story about 2017 automobile manufacturer averages.
+      It starts with the broad relationship between city and highway MPG, then highlights engine size,
+      then lets you explore cylinder groups yourself.
+    </p>
+
+    <section class="card">
+      <div class="controls">
+        <button id="prevBtn">Previous</button>
+        <button id="nextBtn">Next</button>
+        <span id="progress"></span>
+      </div>
+
+      <h2 id="sceneTitle" class="scene-title"></h2>
+      <p id="sceneCopy" class="scene-copy"></p>
+
+      <div id="filterControls" class="controls" style="display:none; margin-top: 4px;">
+        <strong>Filter:</strong>
+        <button class="filterBtn active" data-filter="all">All</button>
+        <button class="filterBtn" data-filter="4">4 cylinders</button>
+        <button class="filterBtn" data-filter="6">6 cylinders</button>
+        <button class="filterBtn" data-filter="8plus">8+ cylinders</button>
+      </div>
+
+      <div id="chartWrap">
+        <svg id="chart" width="920" height="570" aria-label="D3 scatterplot showing automobile fuel economy"></svg>
+        <div id="tooltip" class="tooltip"></div>
+      </div>
+
+      <p class="note">
+        Navigation buttons and filter buttons are triggers. The current scene and selected cylinder filter are parameters.
+        Hover over points in the final scene to see details.
+      </p>
+    </section>
+  </main>
+
+  <script>
+    const DATA_URL = "https://flunky.github.io/cars2017.csv";
+
+    // Small fallback so the page still runs if the remote CSV is unavailable.
+    // The remote CSV is used first. This sample only keeps the interaction usable offline.
+    const fallbackData = [
+      {make:"Honda", fuel:"Gasoline", cyl:4, city:32, highway:42},
+      {make:"Toyota", fuel:"Gasoline", cyl:4, city:30, highway:40},
+      {make:"Hyundai", fuel:"Gasoline", cyl:4, city:28, highway:37},
+      {make:"Mazda", fuel:"Gasoline", cyl:4, city:27, highway:36},
+      {make:"Subaru", fuel:"Gasoline", cyl:4, city:25, highway:32},
+      {make:"Ford", fuel:"Gasoline", cyl:6, city:20, highway:28},
+      {make:"Chevrolet", fuel:"Gasoline", cyl:6, city:19, highway:27},
+      {make:"BMW", fuel:"Gasoline", cyl:6, city:21, highway:30},
+      {make:"Mercedes-Benz", fuel:"Gasoline", cyl:6, city:19, highway:28},
+      {make:"Audi", fuel:"Gasoline", cyl:6, city:22, highway:31},
+      {make:"Jeep", fuel:"Gasoline", cyl:6, city:18, highway:24},
+      {make:"Dodge", fuel:"Gasoline", cyl:8, city:14, highway:22},
+      {make:"Ram", fuel:"Gasoline", cyl:8, city:13, highway:20},
+      {make:"GMC", fuel:"Gasoline", cyl:8, city:14, highway:21},
+      {make:"Cadillac", fuel:"Gasoline", cyl:8, city:15, highway:24},
+      {make:"Porsche", fuel:"Gasoline", cyl:8, city:16, highway:24},
+      {make:"Ferrari", fuel:"Gasoline", cyl:12, city:11, highway:16},
+      {make:"Lamborghini", fuel:"Gasoline", cyl:12, city:10, highway:15}
+    ];
+
+    const state = {
+      scene: 0,
+      cylinderFilter: "all",
+      hoveredCar: null
+    };
+
+    const scenes = [
+      {
+        title: "Scene 1: City and highway MPG move together",
+        copy: "Most manufacturers follow the same basic pattern: better city fuel economy usually goes with better highway fuel economy. This overview sets the baseline before we explain the spread.",
+        mode: "overview"
+      },
+      {
+        title: "Scene 2: Larger engines sit in the low-MPG region",
+        copy: "Engine cylinder count explains much of the pattern. Cars with 8 or more cylinders cluster toward lower city and highway MPG, while smaller engines tend to appear higher and farther right.",
+        mode: "engine"
+      },
+      {
+        title: "Scene 3: Explore the cylinder groups",
+        copy: "Use the filter buttons to compare groups. Hover over any point for the manufacturer, fuel type, cylinder count, and MPG values.",
+        mode: "explore"
+      }
+    ];
+
+    const svg = d3.select("#chart");
+    const tooltip = d3.select("#tooltip");
+    const width = +svg.attr("width");
+    const height = +svg.attr("height");
+    const margin = {top: 38, right: 160, bottom: 70, left: 82};
+    const innerWidth = width - margin.left - margin.right;
+    const innerHeight = height - margin.top - margin.bottom;
+
+    let cars = [];
+
+    function normalizeRow(d) {
+      const city = +d.AverageCityMPG || +d["Average City MPG"] || +d.city || 0;
+      const highway = +d.AverageHighwayMPG || +d["Average Highway MPG"] || +d.highway || 0;
+      const cyl = +d.EngineCylinders || +d["Engine Cylinders"] || +d.cyl || 0;
+      const make = d.Make || d.Manufacturer || d.make || "Unknown";
+      const fuel = d.Fuel || d.fuel || d["Fuel Type"] || "Unknown";
+      return { make, fuel, cyl, city, highway };
+    }
+
+    function cleanData(data) {
+      return data.map(normalizeRow)
+        .filter(d => d.city > 0 && d.highway > 0 && d.cyl > 0)
+        .sort((a, b) => d3.ascending(a.cyl, b.cyl) || d3.ascending(a.make, b.make));
+    }
+
+    d3.csv(DATA_URL)
+      .then(data => {
+        cars = cleanData(data);
+        if (cars.length === 0) cars = fallbackData;
+        render();
+      })
+      .catch(() => {
+        cars = fallbackData;
+        render();
+      });
+
+    d3.select("#prevBtn").on("click", () => {
+      if (state.scene > 0) {
+        state.scene -= 1;
+        render();
+      }
+    });
+
+    d3.select("#nextBtn").on("click", () => {
+      if (state.scene < scenes.length - 1) {
+        state.scene += 1;
+        render();
+      }
+    });
+
+    d3.selectAll(".filterBtn").on("click", function() {
+      state.cylinderFilter = this.dataset.filter;
+      d3.selectAll(".filterBtn").classed("active", false);
+      d3.select(this).classed("active", true);
+      render();
+    });
+
+    function passesFilter(d) {
+      if (state.cylinderFilter === "all") return true;
+      if (state.cylinderFilter === "8plus") return d.cyl >= 8;
+      return d.cyl === +state.cylinderFilter;
+    }
+
+    function render() {
+      const scene = scenes[state.scene];
+
+      d3.select("#sceneTitle").text(scene.title);
+      d3.select("#sceneCopy").text(scene.copy);
+      d3.select("#progress").text(`Scene ${state.scene + 1} of ${scenes.length}`);
+      d3.select("#prevBtn").property("disabled", state.scene === 0);
+      d3.select("#nextBtn").property("disabled", state.scene === scenes.length - 1);
+      d3.select("#filterControls").style("display", scene.mode === "explore" ? "flex" : "none");
+
+      svg.selectAll("*").remove();
+      drawChart(scene.mode);
+    }
+
+    function drawChart(mode) {
+      const g = svg.append("g")
+        .attr("transform", `translate(${margin.left},${margin.top})`);
+
+      const x = d3.scaleLog()
+        .base(10)
+        .domain([10, 150])
+        .range([0, innerWidth]);
+
+      const y = d3.scaleLog()
+        .base(10)
+        .domain([10, 150])
+        .range([innerHeight, 0]);
+
+      const radius = d3.scaleSqrt()
+        .domain(d3.extent(cars, d => d.cyl))
+        .range([4, 13]);
+
+      const color = d3.scaleOrdinal()
+        .domain(["4", "6", "8+"])
+        .range(["#4c78a8", "#f58518", "#e45756"]);
+
+      const tickValues = [10, 20, 50, 100];
+
+      g.append("g")
+        .attr("class", "grid")
+        .attr("transform", `translate(0,${innerHeight})`)
+        .call(d3.axisBottom(x).tickValues(tickValues).tickSize(-innerHeight).tickFormat(""));
+
+      g.append("g")
+        .attr("class", "grid")
+        .call(d3.axisLeft(y).tickValues(tickValues).tickSize(-innerWidth).tickFormat(""));
+
+      g.append("g")
+        .attr("transform", `translate(0,${innerHeight})`)
+        .call(d3.axisBottom(x).tickValues(tickValues).tickFormat(d3.format("~s")));
+
+      g.append("g")
+        .call(d3.axisLeft(y).tickValues(tickValues).tickFormat(d3.format("~s")));
+
+      g.append("text")
+        .attr("class", "axis-label")
+        .attr("x", innerWidth / 2)
+        .attr("y", innerHeight + 48)
+        .attr("text-anchor", "middle")
+        .text("Average city MPG, log scale");
+
+      g.append("text")
+        .attr("class", "axis-label")
+        .attr("transform", "rotate(-90)")
+        .attr("x", -innerHeight / 2)
+        .attr("y", -54)
+        .attr("text-anchor", "middle")
+        .text("Average highway MPG, log scale");
+
+      const visibleCars = mode === "explore" ? cars.filter(passesFilter) : cars;
+
+      const points = g.selectAll("circle.point")
+        .data(visibleCars, d => `${d.make}-${d.fuel}-${d.cyl}`)
+        .enter()
+        .append("circle")
+        .attr("class", "point")
+        .attr("cx", d => x(d.city))
+        .attr("cy", d => y(d.highway))
+        .attr("r", d => radius(d.cyl))
+        .attr("fill", d => pointColor(d, mode, color))
+        .attr("opacity", d => pointOpacity(d, mode));
+
+      if (mode === "explore") {
+        points.on("mouseover", function(event, d) {
+            d3.select(this).attr("stroke-width", 2.5);
+            state.hoveredCar = d;
+            tooltip
+              .style("opacity", 1)
+              .html(`<strong>${d.make}</strong><br>Fuel: ${d.fuel}<br>Cylinders: ${d.cyl}<br>City MPG: ${d.city}<br>Highway MPG: ${d.highway}`);
+          })
+          .on("mousemove", function(event) {
+            const [mx, my] = d3.pointer(event, document.getElementById("chartWrap"));
+            tooltip
+              .style("left", `${mx + 14}px`)
+              .style("top", `${my - 28}px`);
+          })
+          .on("mouseout", function() {
+            d3.select(this).attr("stroke-width", 0.8);
+            state.hoveredCar = null;
+            tooltip.style("opacity", 0);
+          });
+      }
+
+      drawLegend(g, color, mode);
+
+      if (mode === "overview") {
+        addAnnotation(g, {
+          x1: x(36), y1: y(45), x2: x(55), y2: y(80),
+          boxX: x(57), boxY: y(105), width: 210, height: 76,
+          title: "High-MPG corner",
+          lines: ["Points higher and farther right", "represent better highway and city MPG."]
+        });
+      }
+
+      if (mode === "engine") {
+        addAnnotation(g, {
+          x1: x(15), y1: y(22), x2: x(26), y2: y(55),
+          boxX: x(28), boxY: y(72), width: 235, height: 88,
+          title: "8+ cylinders cluster low",
+          lines: ["Larger engines tend to appear", "in the lower-left, showing weaker", "city and highway fuel economy."]
+        });
+      }
+
+      if (mode === "explore") {
+        addAnnotation(g, {
+          x1: x(22), y1: y(32), x2: x(44), y2: y(86),
+          boxX: x(45), boxY: y(108), width: 250, height: 88,
+          title: "Your turn",
+          lines: ["Filter by cylinder group.", "Then hover points to inspect details.", "The chart keeps the same scale for comparison."]
+        });
+      }
+    }
+
+    function pointColor(d, mode, color) {
+      if (mode === "overview") return "#6b6b6b";
+      if (d.cyl >= 8) return color("8+");
+      if (d.cyl === 6) return color("6");
+      return color("4");
+    }
+
+    function pointOpacity(d, mode) {
+      if (mode === "engine" && d.cyl < 8) return 0.28;
+      return 0.82;
+    }
+
+    function drawLegend(g, color, mode) {
+      const legend = g.append("g")
+        .attr("class", "legend")
+        .attr("transform", `translate(${innerWidth + 22}, 18)`);
+
+      legend.append("text")
+        .attr("x", 0)
+        .attr("y", 0)
+        .attr("font-weight", "bold")
+        .text(mode === "overview" ? "Point size" : "Cylinder group");
+
+      if (mode === "overview") {
+        [4, 6, 8, 12].forEach((cyl, i) => {
+          const row = legend.append("g").attr("transform", `translate(0, ${24 + i * 32})`);
+          row.append("circle")
+            .attr("cx", 10)
+            .attr("cy", 0)
+            .attr("r", d3.scaleSqrt().domain(d3.extent(cars, d => d.cyl)).range([4, 13])(cyl))
+            .attr("fill", "#6b6b6b")
+            .attr("stroke", "#222")
+            .attr("opacity", 0.82);
+          row.append("text")
+            .attr("x", 31)
+            .attr("y", 4)
+            .text(`${cyl} cylinders`);
+        });
+      } else {
+        [
+          {label: "4 cylinders", key: "4"},
+          {label: "6 cylinders", key: "6"},
+          {label: "8+ cylinders", key: "8+"}
+        ].forEach((item, i) => {
+          const row = legend.append("g").attr("transform", `translate(0, ${25 + i * 28})`);
+          row.append("circle")
+            .attr("cx", 8)
+            .attr("cy", 0)
+            .attr("r", 7)
+            .attr("fill", color(item.key))
+            .attr("stroke", "#222");
+          row.append("text")
+            .attr("x", 24)
+            .attr("y", 4)
+            .text(item.label);
+        });
+      }
+    }
+
+    function addAnnotation(g, config) {
+      g.append("line")
+        .attr("class", "annotation-line")
+        .attr("x1", config.x1)
+        .attr("y1", config.y1)
+        .attr("x2", config.x2)
+        .attr("y2", config.y2);
+
+      g.append("rect")
+        .attr("class", "annotation-box")
+        .attr("x", config.boxX)
+        .attr("y", config.boxY)
+        .attr("width", config.width)
+        .attr("height", config.height);
+
+      const text = g.append("text")
+        .attr("x", config.boxX + 12)
+        .attr("y", config.boxY + 22);
+
+      text.append("tspan")
+        .attr("class", "annotation-title")
+        .attr("x", config.boxX + 12)
+        .text(config.title);
+
+      config.lines.forEach((line, i) => {
+        text.append("tspan")
+          .attr("class", "annotation-body")
+          .attr("x", config.boxX + 12)
+          .attr("dy", i === 0 ? 20 : 16)
+          .text(line);
+      });
+    }
+  </script>
+</body>
+</html>
